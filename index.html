@@ -1,0 +1,1191 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>少年野球 投球解析（球速＆球の伸び測定ツール）</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+        .canvas-container { position: relative; aspect-ratio: 16/9; }
+        .video-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: auto; }
+        .step-active { border-color: #3b82f6; background-color: #eff6ff; color: #1d4ed8; }
+        /* Custom scrollbars */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
+
+    <header class="bg-slate-900 text-white shadow-lg sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap justify-between items-center gap-2">
+            <div class="flex items-center space-x-3">
+                <div class="bg-blue-600 p-2.5 rounded-xl shadow">
+                    <i class="fa-solid font-bold fa-baseball text-2xl text-white"></i>
+                </div>
+                <div>
+                    <h1 class="text-xl font-bold tracking-tight">少年野球 投球スピード＆ノビ測定器</h1>
+                    <p class="text-xs text-slate-400">キャッチャーバックネット裏動画から球速（初速・終速）と伸び（ホップ成分）を物理計算</p>
+                </div>
+            </div>
+            <div class="flex items-center space-x-2">
+                <button id="btnNobiGuide" class="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-600 text-white text-xs font-bold rounded-lg transition flex items-center gap-1.5 shadow">
+                    <i class="fa-solid fa-graduation-cap"></i> 伸びの計測原理とは？
+                </button>
+                <button id="btnHelp" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium rounded-lg border border-slate-700 transition flex items-center gap-1.5">
+                    <i class="fa-solid fa-circle-question text-blue-400"></i> 使い方ガイド
+                </button>
+                <button id="btnQuickDemo" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold rounded-lg transition shadow flex items-center gap-1.5 animate-pulse">
+                    <i class="fa-solid fa-play"></i> サンプルで今すぐ試す
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-4 py-6 flex-grow w-full grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        <!-- 左エリア：ナビゲーション・動画プレイヤー（8カラム） -->
+        <div class="lg:col-span-8 flex flex-col gap-4">
+
+            <!-- ステップ進行タブ -->
+            <div class="bg-white p-3 rounded-2xl shadow-sm border border-slate-200 grid grid-cols-4 gap-2 text-center text-xs md:text-sm font-semibold">
+                <button id="tabStep1" onclick="switchStep(1)" class="step-btn py-2.5 px-1 rounded-xl border-2 transition flex flex-col md:flex-row items-center justify-center gap-1 step-active">
+                    <span class="w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs">1</span>
+                    <span>動画入力</span>
+                </button>
+                <button id="tabStep2" onclick="switchStep(2)" class="step-btn py-2.5 px-1 rounded-xl border-2 border-slate-200 text-slate-500 transition flex flex-col md:flex-row items-center justify-center gap-1">
+                    <span class="w-6 h-6 rounded-full bg-slate-300 text-slate-700 flex items-center justify-center text-xs">2</span>
+                    <span>距離調整</span>
+                </button>
+                <button id="tabStep3" onclick="switchStep(3)" class="step-btn py-2.5 px-1 rounded-xl border-2 border-slate-200 text-slate-500 transition flex flex-col md:flex-row items-center justify-center gap-1">
+                    <span class="w-6 h-6 rounded-full bg-slate-300 text-slate-700 flex items-center justify-center text-xs">3</span>
+                    <span>投・捕マーク</span>
+                </button>
+                <button id="tabStep4" onclick="switchStep(4)" class="step-btn py-2.5 px-1 rounded-xl border-2 border-slate-200 text-slate-500 transition flex flex-col md:flex-row items-center justify-center gap-1">
+                    <span class="w-6 h-6 rounded-full bg-slate-300 text-slate-700 flex items-center justify-center text-xs">4</span>
+                    <span>測定結果</span>
+                </button>
+            </div>
+
+            <!-- 動画表示＆オーバレイエリア -->
+            <div class="bg-slate-950 rounded-2xl overflow-hidden shadow-xl border border-slate-800 flex flex-col">
+                <div class="canvas-container w-full bg-black flex items-center justify-center">
+                    
+                    <!-- 1. HTML5 Video Player (ファイルアップロード & サンプル用) -->
+                    <video id="videoElement" class="w-full h-full object-contain hidden" playsinline muted></video>
+
+                    <!-- 2. YouTube Embed Player Container -->
+                    <div id="youtubeWrapper" class="w-full h-full hidden">
+                        <div id="youtubePlayer"></div>
+                    </div>
+
+                    <!-- 3. 動画初期選択メッセージ（未読み込み時） -->
+                    <div id="videoPlaceholder" class="p-8 text-center text-slate-400 flex flex-col items-center justify-center gap-3">
+                        <i class="fa-solid fa-video-slash text-5xl text-slate-600"></i>
+                        <p class="text-base font-medium">動画が読み込まれていません</p>
+                        <p class="text-xs text-slate-500">下のボタンから「動画ファイルの選択」「YouTube URLの指定」「サンプル再生」を行ってください。</p>
+                    </div>
+
+                    <!-- 4. トラッキング＆アノテーション用キャンバス -->
+                    <canvas id="overlayCanvas" class="video-overlay"></canvas>
+                </div>
+
+                <!-- コントロールバー -->
+                <div class="bg-slate-900 px-4 py-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 text-slate-200">
+                    <div class="flex items-center space-x-2">
+                        <button id="btnPlayPause" class="w-10 h-10 bg-blue-600 hover:bg-blue-500 text-white rounded-xl flex items-center justify-center shadow transition" title="再生/一時停止">
+                            <i class="fa-solid fa-play"></i>
+                        </button>
+                        <div class="text-xs font-mono bg-slate-800 px-3 py-2 rounded-lg border border-slate-700">
+                            時間: <span id="timeDisplay" class="text-blue-400 font-bold">0.000</span> s
+                        </div>
+                    </div>
+
+                    <!-- コマ送り・スロー再生 -->
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-xs text-slate-400 mr-1 hidden sm:inline">コマ送り:</span>
+                        <button id="btnPrevFrame" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs rounded-lg border border-slate-700" title="1フレーム戻る">
+                            <i class="fa-solid fa-backward-step"></i> -1コマ
+                        </button>
+                        <button id="btnNextFrame" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs rounded-lg border border-slate-700" title="1フレーム進む">
+                            +1コマ <i class="fa-solid fa-forward-step"></i>
+                        </button>
+                        <select id="speedSelect" class="bg-slate-800 text-xs text-slate-200 px-2 py-1.5 rounded-lg border border-slate-700 ml-2">
+                            <option value="1">1.0x (等速)</option>
+                            <option value="0.5">0.5x (半速)</option>
+                            <option value="0.25" selected>0.25x (スロー)</option>
+                            <option value="0.1">0.1x (超スロー)</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+                <div id="instructionStep1" class="step-instruction">
+                    <h3 class="font-bold text-slate-900 text-base mb-2 flex items-center gap-2">
+                        <i class="fa-solid fa-folder-open text-blue-600"></i> ステップ1：解析する動画を選択してください
+                    </h3>
+                    <p class="text-xs text-slate-600 mb-4">スマホやデジカメで撮った動画ファイル、またはYouTubeの投球動画URLを読み込みます。</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <label class="cursor-pointer bg-blue-50 hover:bg-blue-100 border-2 border-dashed border-blue-300 rounded-xl p-3 text-center transition flex flex-col items-center justify-center">
+                            <i class="fa-solid fa-file-video text-blue-600 text-2xl mb-1"></i>
+                            <span class="text-xs font-bold text-blue-800">動画ファイルを選択</span>
+                            <span class="text-[10px] text-blue-600">MP4 / MOV など</span>
+                            <input type="file" id="fileInput" accept="video/*" class="hidden">
+                        </label>
+                        <button id="btnOpenYouTubeModal" class="bg-red-50 hover:bg-red-100 border-2 border-dashed border-red-300 rounded-xl p-3 text-center transition flex flex-col items-center justify-center">
+                            <i class="fa-brands fa-youtube text-red-600 text-2xl mb-1"></i>
+                            <span class="text-xs font-bold text-red-800">YouTube URLを入力</span>
+                            <span class="text-[10px] text-red-600">特定の時間指定可能</span>
+                        </button>
+                        <button id="btnLoadSampleDemo" class="bg-emerald-50 hover:bg-emerald-100 border-2 border-dashed border-emerald-300 rounded-xl p-3 text-center transition flex flex-col items-center justify-center">
+                            <i class="fa-solid fa-wand-magic-sparkles text-emerald-600 text-2xl mb-1"></i>
+                            <span class="text-xs font-bold text-emerald-800">サンプル動画で体験</span>
+                            <span class="text-[10px] text-emerald-600">準備不要で即テスト</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="instructionStep2" class="step-instruction hidden">
+                    <h3 class="font-bold text-slate-900 text-base mb-2 flex items-center gap-2">
+                        <i class="fa-solid fa-ruler-combined text-blue-600"></i> ステップ2：距離と基準オブジェクトの調整
+                    </h3>
+                    <p class="text-xs text-slate-600 mb-3">画面上のホームベース左端・右端をクリックして視覚上の比率（校正）を合わせます。</p>
+                    <div class="flex flex-wrap items-center gap-4 bg-slate-50 p-3 rounded-xl text-xs">
+                        <div>
+                            <label class="block text-slate-500 text-[11px]">マウンド〜ホーム間距離</label>
+                            <select id="distanceSetting" class="font-bold text-slate-800 bg-white border border-slate-300 rounded px-2 py-1 mt-0.5">
+                                <option value="16.0" selected>少年野球（学童）: 16.0 m</option>
+                                <option value="18.44">一般・中学野球: 18.44 m</option>
+                            </select>
+                        </div>
+                        <div class="border-l border-slate-300 pl-4">
+                            <span class="block text-slate-500 text-[11px]">ホームベース規定幅</span>
+                            <span class="font-bold text-slate-800">43.2 cm</span>
+                        </div>
+                        <button id="btnResetCalibration" class="ml-auto px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg font-medium transition">
+                            位置を再設定
+                        </button>
+                    </div>
+                </div>
+
+                <div id="instructionStep3" class="step-instruction hidden">
+                    <h3 class="font-bold text-slate-900 text-base mb-2 flex items-center justify-between">
+                        <span class="flex items-center gap-2">
+                            <i class="fa-solid fa-bullseye text-blue-600"></i> ステップ3：投球・捕球ポイントのマーク
+                        </span>
+                        <span id="step3GuideBadge" class="text-xs px-2.5 py-1 bg-amber-100 text-amber-800 font-bold rounded-full">
+                            ① リリリース位置を設定してください
+                        </span>
+                    </h3>
+                    
+                    <p class="text-xs text-slate-600 mb-3">
+                        下のモードを選択し、動画画面上のボールをタップ（または拡大鏡で狙いを定めてタップ）してください。
+                    </p>
+
+                    <!-- 設定モード切替タブ -->
+                    <div class="grid grid-cols-2 gap-2 mb-3">
+                        <button id="modeReleaseBtn" onclick="setActivePointMode('release')" class="p-2.5 rounded-xl border-2 transition flex items-center justify-between bg-amber-50 border-amber-500 text-amber-900 shadow-sm">
+                            <div class="text-left">
+                                <span class="block text-[10px] uppercase font-bold text-amber-600">Step 3-A</span>
+                                <span class="font-bold text-xs">① リリリース（手から離れた位置）</span>
+                            </div>
+                            <span id="labelReleaseTime" class="text-xs font-mono bg-amber-200 px-2 py-0.5 rounded font-bold">未設定</span>
+                        </button>
+                        <button id="modeCatchBtn" onclick="setActivePointMode('catch')" class="p-2.5 rounded-xl border-2 transition flex items-center justify-between bg-slate-50 border-slate-200 text-slate-600">
+                            <div class="text-left">
+                                <span class="block text-[10px] uppercase font-bold text-slate-400">Step 3-B</span>
+                                <span class="font-bold text-xs">② 捕球（ミット到達位置）</span>
+                            </div>
+                            <span id="labelCatchTime" class="text-xs font-mono bg-slate-200 px-2 py-0.5 rounded font-bold">未設定</span>
+                        </button>
+                    </div>
+
+                    <!-- 位置微調整＆確定パネル -->
+                    <div class="bg-slate-50 border border-slate-200 p-3 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div class="flex items-center gap-2">
+                            <button id="btnConfirmCurrentFrame" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg shadow transition flex items-center gap-1">
+                                <i class="fa-solid fa-location-dot"></i> <span id="btnConfirmLabel">現在のコマで位置を確定</span>
+                            </button>
+                            <span class="text-slate-400 text-[11px] hidden sm:inline">（画面タップで拡大鏡ズーム可）</span>
+                        </div>
+
+                        <!-- 位置1ピクセル単位 微調整ボタン -->
+                        <div class="flex items-center gap-1 bg-white p-1 rounded-lg border border-slate-200">
+                            <span class="text-[10px] font-bold text-slate-500 px-1">微調整:</span>
+                            <button onclick="nudgeActivePoint(-1, 0)" class="w-7 h-7 bg-slate-100 hover:bg-slate-200 rounded text-slate-700 font-bold" title="左へ1px">◀</button>
+                            <button onclick="nudgeActivePoint(1, 0)" class="w-7 h-7 bg-slate-100 hover:bg-slate-200 rounded text-slate-700 font-bold" title="右へ1px">▶</button>
+                            <button onclick="nudgeActivePoint(0, -1)" class="w-7 h-7 bg-slate-100 hover:bg-slate-200 rounded text-slate-700 font-bold" title="上へ1px">▲</button>
+                            <button onclick="nudgeActivePoint(0, 1)" class="w-7 h-7 bg-slate-100 hover:bg-slate-200 rounded text-slate-700 font-bold" title="下へ1px">▼</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="instructionStep4" class="step-instruction hidden">
+                    <h3 class="font-bold text-slate-900 text-base mb-1 flex items-center gap-2">
+                        <i class="fa-solid fa-square-poll-vertical text-blue-600"></i> ステップ4：計測完了！
+                    </h3>
+                    <p class="text-xs text-slate-600">右側のパネルに算出された球速と球の伸び（ホップ特性）が表示されます。</p>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- 右エリア：結果表示 & 物理パラメータ (4カラム) -->
+        <div class="lg:col-span-4 flex flex-col gap-4">
+
+            <!-- 測定結果カード -->
+            <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-col gap-4">
+                <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <h2 class="font-bold text-slate-900 text-lg flex items-center gap-2">
+                        <i class="fa-solid fa-gauge-high text-blue-600"></i> 解析結果
+                    </h2>
+                    <span id="pitchTypeBadge" class="text-xs font-bold px-2.5 py-1 bg-slate-100 text-slate-600 rounded-full">未判定</span>
+                </div>
+
+                <!-- 平均球速メイン表示 -->
+                <div class="bg-slate-900 text-white rounded-2xl p-5 text-center shadow-inner relative overflow-hidden">
+                    <div class="absolute top-0 right-0 p-3 opacity-10">
+                        <i class="fa-solid fa-baseball text-8xl"></i>
+                    </div>
+                    <span class="text-slate-400 text-xs font-semibold uppercase tracking-wider block mb-1">推定平均球速</span>
+                    <div class="flex items-baseline justify-center gap-1">
+                        <span id="valAvgSpeed" class="text-5xl font-black tracking-tight text-yellow-400">0</span>
+                        <span class="text-lg font-bold text-slate-300">km/h</span>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 mt-4 pt-3 border-t border-slate-800 text-xs">
+                        <div>
+                            <span class="text-slate-400 block text-[10px]">推定初速 (ピッチャー)</span>
+                            <span id="valReleaseSpeed" class="font-bold text-sm text-slate-200">-- km/h</span>
+                        </div>
+                        <div>
+                            <span class="text-slate-400 block text-[10px]">推定終速 (ホーム位置)</span>
+                            <span id="valCatchSpeed" class="font-bold text-sm text-slate-200">-- km/h</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 球の伸び (ホップ特性) 分析 -->
+                <div class="bg-blue-50/60 border border-blue-200 rounded-xl p-4 flex flex-col gap-3">
+                    <div class="flex justify-between items-center">
+                        <h3 class="font-bold text-blue-900 text-sm flex items-center gap-1.5">
+                            <i class="fa-solid fa-arrow-trend-up text-blue-600"></i> 球の伸び（揚力成分）
+                        </h3>
+                        <span id="valNobiScore" class="text-xs font-extrabold px-2 py-0.5 bg-blue-600 text-white rounded-md">評価: -</span>
+                    </div>
+
+                    <!-- 補足グラフィックコンテナ -->
+                    <div class="bg-white p-2.5 rounded-lg border border-blue-100 flex items-center justify-between gap-2 text-[11px] text-slate-700">
+                        <div class="flex items-center gap-1.5">
+                            <span class="w-3 h-3 rounded-full bg-slate-400 inline-block"></span>
+                            <span>重力落下: <b id="valNaturalDropInline">0cm</b></span>
+                        </div>
+                        <i class="fa-solid fa-minus text-slate-300"></i>
+                        <div class="flex items-center gap-1.5">
+                            <span class="w-3 h-3 rounded-full bg-emerald-500 inline-block"></span>
+                            <span>実際落下: <b id="valActualDropInline">0cm</b></span>
+                        </div>
+                        <i class="fa-solid fa-equals text-slate-300"></i>
+                        <div class="text-blue-700 font-bold">
+                            <span>伸び: <b id="valHopLiftInline">+0cm</b></span>
+                        </div>
+                    </div>
+
+                    <div class="space-y-2 text-xs">
+                        <div class="flex justify-between text-slate-600">
+                            <span>① 重力だけの自然落下量 (1/2 gt²):</span>
+                            <span id="valNaturalDrop" class="font-mono font-bold text-slate-800">0.0 cm</span>
+                        </div>
+                        <div class="flex justify-between text-slate-600">
+                            <span>② 実際に画面で観察された落下量:</span>
+                            <span id="valActualDrop" class="font-mono font-bold text-slate-800">0.0 cm</span>
+                        </div>
+                        <div class="flex justify-between text-blue-900 font-bold border-t border-blue-200/80 pt-2 text-sm">
+                            <span>抑えた落差（伸び・ホップ量）:</span>
+                            <span id="valHopLift" class="font-mono text-blue-700">+0.0 cm</span>
+                        </div>
+                    </div>
+
+                    <p id="nobiComment" class="text-[11px] text-slate-600 bg-white p-2.5 rounded-lg border border-blue-100">
+                        動画上でリリース点と捕球点をクリックすると球の伸びスコアが算出されます。
+                    </p>
+                </div>
+
+                <!-- 投球詳細データ -->
+                <div class="border-t border-slate-100 pt-3 text-xs space-y-2 text-slate-600">
+                    <div class="flex justify-between">
+                        <span>到達所要時間 (Δt):</span>
+                        <span id="valFlightTime" class="font-mono font-bold text-slate-800">-- 秒</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span>設定マウンド間距離:</span>
+                        <span id="valDistanceConfig" class="font-mono font-bold text-slate-800">16.0 m</span>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- モーダル1：YouTube URL入力ダイアログ -->
+    <div id="youtubeModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <i class="fa-brands fa-youtube text-red-600"></i> YouTube動画の読み込み
+                </h3>
+                <button id="btnCloseYoutubeModal" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+            </div>
+            <p class="text-xs text-slate-600 mb-4">
+                YouTube動画のURLを入力してください（例: <code class="bg-slate-100 px-1 py-0.5 rounded text-slate-700">https://www.youtube.com/watch?v=...</code> または特定時間指定付き <code class="bg-slate-100 px-1 py-0.5 rounded text-slate-700">?t=15s</code>）。
+            </p>
+            <input type="text" id="youtubeUrlInput" placeholder="https://www.youtube.com/watch?v=..." class="w-full text-xs p-3 border border-slate-300 rounded-xl mb-4 focus:ring-2 focus:ring-red-500 focus:outline-none">
+            <div class="flex justify-end gap-2">
+                <button id="btnSubmitYoutubeUrl" class="w-full py-2.5 bg-red-600 hover:bg-red-500 text-white font-bold text-xs rounded-xl shadow transition">動画を読み込む</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- モーダル2：使い方ガイドモーダル -->
+    <div id="helpModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 max-h-[85vh] overflow-y-auto">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <i class="fa-solid fa-circle-info text-blue-600"></i> 投球解析ツールの使い方
+                </h3>
+                <button id="btnCloseHelpModal" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+            </div>
+            <div class="space-y-4 text-xs text-slate-700 leading-relaxed">
+                <div class="flex items-start gap-3">
+                    <span class="w-6 h-6 rounded-full bg-blue-100 text-blue-800 font-bold flex items-center justify-center flex-shrink-0">1</span>
+                    <div>
+                        <h4 class="font-bold text-slate-900">動画を用意して読み込む</h4>
+                        <p class="text-slate-600">キャッチャーバックネット裏から撮影された動画をファイル選択またはYouTube URLで設定します。</p>
+                    </div>
+                </div>
+                <div class="flex items-start gap-3">
+                    <span class="w-6 h-6 rounded-full bg-blue-100 text-blue-800 font-bold flex items-center justify-center flex-shrink-0">2</span>
+                    <div>
+                        <h4 class="font-bold text-slate-900">ベース位置のキャリブレーション</h4>
+                        <p class="text-slate-600">画面上のホームベース左端と右端をクリックして視覚的スケール（幅43.2cm）を合わせます。</p>
+                    </div>
+                </div>
+                <div class="flex items-start gap-3">
+                    <span class="w-6 h-6 rounded-full bg-blue-100 text-blue-800 font-bold flex items-center justify-center flex-shrink-0">3</span>
+                    <div>
+                        <h4 class="font-bold text-slate-900">コマ送りでリリース＆捕球位置をタップ</h4>
+                        <p class="text-slate-600">スロー再生やコマ送りボタンを使い、手からボールが離れた瞬間（リリース）とミットに届いた瞬間（捕球）の画面上のボール位置をクリックします。</p>
+                    </div>
+                </div>
+                <div class="flex items-start gap-3">
+                    <span class="w-6 h-6 rounded-full bg-blue-100 text-blue-800 font-bold flex items-center justify-center flex-shrink-0">4</span>
+                    <div>
+                        <h4 class="font-bold text-slate-900">球速とホップ量の判定結果を確認</h4>
+                        <p class="text-slate-600">自動計算された推定初速・終速・平均球速と、揚力（伸び）の計算スコアが表示されます。</p>
+                    </div>
+                </div>
+            </div>
+            <div class="mt-6 pt-4 border-t border-slate-100 text-right">
+                <button id="btnConfirmHelp" class="px-5 py-2 bg-blue-600 text-white font-bold text-xs rounded-xl hover:bg-blue-500">理解しました</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- モーダル3：伸びの仕組み解説モーダル -->
+    <div id="nobiGuideModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 max-h-[85vh] overflow-y-auto">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <i class="fa-solid fa-graduation-cap text-indigo-600"></i> 球の伸び（ホップ量）の測定原理
+                </h3>
+                <button id="btnCloseNobiModal" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+            </div>
+
+            <div class="space-y-4 text-xs text-slate-700 leading-relaxed">
+                <!-- 物理グラフィック説明 -->
+                <div class="bg-indigo-900 text-white rounded-xl p-4 shadow-inner">
+                    <div class="text-center text-indigo-200 font-bold mb-2">ストレートのバックスピンと揚力（マグナス効果）</div>
+                    
+                    <svg viewBox="0 0 300 120" class="w-full h-auto my-2">
+                        <!-- マウンド & 投手 -->
+                        <circle cx="20" cy="50" r="6" fill="#f59e0b" />
+                        <text x="15" y="35" fill="#fef3c7" font-size="8" font-weight="bold">リリース</text>
+
+                        <!-- キャッチャーミット -->
+                        <circle cx="280" cy="90" r="8" fill="#10b981" />
+                        <text x="260" y="110" fill="#a7f3d0" font-size="8" font-weight="bold">捕球位置</text>
+
+                        <!-- 重力自然落下軌道 (点線) -->
+                        <path d="M 20 50 Q 150 70 280 115" fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="4" />
+                        <text x="180" y="118" fill="#cbd5e1" font-size="8">無回転時の自然落下位置</text>
+
+                        <!-- 実際の軌道 (実線) -->
+                        <path d="M 20 50 Q 150 55 280 90" fill="none" stroke="#38bdf8" stroke-width="3" />
+                        <text x="140" y="48" fill="#38bdf8" font-size="8" font-weight="bold">実際のボール軌道</text>
+
+                        <!-- 伸び（差分）の矢印 -->
+                        <line x1="280" y1="90" x2="280" y2="115" stroke="#f43f5e" stroke-width="2" />
+                        <text x="220" y="103" fill="#fb7185" font-size="9" font-weight="bold">伸び（+ホップ量）</text>
+                    </svg>
+                </div>
+
+                <div class="p-3 bg-amber-50 rounded-xl border border-amber-200">
+                    <h4 class="font-bold text-amber-900 text-sm mb-1">💡 なぜ「落差の抑制」＝「伸び」なのか？</h4>
+                    <p class="text-amber-800">
+                        ボールが手を離れてからミットに届くまでの時間（例: 0.5秒）の間、地球の重力によってボールは必ず<b>約1.23メートル下へ落下</b>しようとします。<br>
+                        しかし、回転数の多いストレートは上向きの浮力（揚力）が発生するため、落下量が<b>例えば80cmに抑えられます</b>。<br>
+                        打者の脳は重力通りの1.23m下を予測してスイングするため、<b>「手元で沈まず浮き上がってきた（伸びてきた！）」</b>と錯覚するのです。
+                    </p>
+                </div>
+
+                <div class="border-t border-slate-200 pt-3">
+                    <h4 class="font-bold text-slate-900 text-sm mb-2">アプリでの計算式</h4>
+                    <ol class="list-decimal list-inside space-y-1.5 text-slate-600">
+                        <li><b>飛行時間（Δt）の測定:</b> リリリース〜捕球までのコマ数から正確な時間を算出。</li>
+                        <li><b>重力落下量（hg）:</b> hg = ½ g t² (g=9.81 m/s²) で物理的に絶対的な落下量を求める。</li>
+                        <li><b>画面上の実際の落差（ha）:</b> ホームベース（43.2cm）の比率をもとに画面の縦方向移動量をセンチ換算。</li>
+                        <li><b>伸び（ホップ量）:</b> hg - ha（重力で落ちるはずだった量 − 実際に落ちた量）</li>
+                    </ol>
+                </div>
+            </div>
+
+            <div class="mt-6 pt-4 border-t border-slate-100 text-right">
+                <button id="btnConfirmNobiGuide" class="px-5 py-2 bg-indigo-600 text-white font-bold text-xs rounded-xl hover:bg-indigo-500">理解しました</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const state = {
+            currentStep: 1,
+            mode: 'none', // 'local', 'youtube', 'sample'
+            videoDuration: 0,
+            currentTime: 0,
+            frameRate: 30, // 30fps default
+            isPlaying: false,
+            activePointMode: 'release', // 'release' or 'catch'
+            hoverPos: null, // { x, y } for magnifier zoom
+            
+            // 校正点（ホームベース左右）
+            calibration: {
+                baseLeft: { x: 0.42, y: 0.82 },  // 画面比率 (0~1)
+                baseRight: { x: 0.58, y: 0.82 },
+                distanceMeter: 16.0 // 少年野球 16.0m
+            },
+
+            // 投球マーカー
+            points: {
+                release: null, // { x, y, time }
+                catch: null
+            },
+
+            ytPlayer: null,
+            ytReady: false,
+            sampleInterval: null
+        };
+
+        // DOM Cache
+        let elements = {};
+
+        window.addEventListener('DOMContentLoaded', () => {
+            elements = {
+                video: document.getElementById('videoElement'),
+                youtubeWrapper: document.getElementById('youtubeWrapper'),
+                placeholder: document.getElementById('videoPlaceholder'),
+                canvas: document.getElementById('overlayCanvas'),
+                ctx: document.getElementById('overlayCanvas').getContext('2d'),
+                
+                timeDisplay: document.getElementById('timeDisplay'),
+                btnPlayPause: document.getElementById('btnPlayPause'),
+                btnPrevFrame: document.getElementById('btnPrevFrame'),
+                btnNextFrame: document.getElementById('btnNextFrame'),
+                speedSelect: document.getElementById('speedSelect'),
+                
+                valAvgSpeed: document.getElementById('valAvgSpeed'),
+                valReleaseSpeed: document.getElementById('valReleaseSpeed'),
+                valCatchSpeed: document.getElementById('valCatchSpeed'),
+                valNobiScore: document.getElementById('valNobiScore'),
+                valNaturalDrop: document.getElementById('valNaturalDrop'),
+                valActualDrop: document.getElementById('valActualDrop'),
+                valHopLift: document.getElementById('valHopLift'),
+                nobiComment: document.getElementById('nobiComment'),
+                valFlightTime: document.getElementById('valFlightTime'),
+                valDistanceConfig: document.getElementById('valDistanceConfig'),
+                pitchTypeBadge: document.getElementById('pitchTypeBadge'),
+                labelReleaseTime: document.getElementById('labelReleaseTime'),
+                labelCatchTime: document.getElementById('labelCatchTime'),
+
+                valNaturalDropInline: document.getElementById('valNaturalDropInline'),
+                valActualDropInline: document.getElementById('valActualDropInline'),
+                valHopLiftInline: document.getElementById('valHopLiftInline')
+            };
+
+            initCanvas();
+            setupEventListeners();
+            loadYouTubeAPI();
+        });
+
+        function initCanvas() {
+            const resizeCanvas = () => {
+                if (!elements.canvas) return;
+                const rect = elements.canvas.getBoundingClientRect();
+                elements.canvas.width = rect.width || 800;
+                elements.canvas.height = rect.height || 450;
+                drawCanvasOverlay();
+            };
+
+            window.addEventListener('resize', resizeCanvas);
+            setTimeout(resizeCanvas, 50);
+        }
+
+        function switchStep(stepNumber) {
+            state.currentStep = stepNumber;
+
+            // タブのスタイル更新
+            for (let i = 1; i <= 4; i++) {
+                const tab = document.getElementById(`tabStep${i}`);
+                const instruction = document.getElementById(`instructionStep${i}`);
+
+                if (tab) {
+                    if (i === stepNumber) {
+                        tab.className = "step-btn py-2.5 px-1 rounded-xl border-2 transition flex flex-col md:flex-row items-center justify-center gap-1 step-active shadow-sm";
+                    } else {
+                        tab.className = "step-btn py-2.5 px-1 rounded-xl border-2 border-slate-200 text-slate-500 transition flex flex-col md:flex-row items-center justify-center gap-1";
+                    }
+                }
+
+                if (instruction) {
+                    if (i === stepNumber) {
+                        instruction.classList.remove('hidden');
+                    } else {
+                        instruction.classList.add('hidden');
+                    }
+                }
+            }
+
+            drawCanvasOverlay();
+        }
+
+        function setupEventListeners() {
+            const safeAdd = (id, event, fn) => {
+                const el = document.getElementById(id);
+                if (el) el.addEventListener(event, fn);
+            };
+
+            // 1. ファイルアップロード
+            safeAdd('fileInput', 'change', handleFileUpload);
+
+            // 2. モーダル制御
+            safeAdd('btnNobiGuide', 'click', () => document.getElementById('nobiGuideModal')?.classList.remove('hidden'));
+            safeAdd('btnCloseNobiModal', 'click', () => document.getElementById('nobiGuideModal')?.classList.add('hidden'));
+            safeAdd('btnConfirmNobiGuide', 'click', () => document.getElementById('nobiGuideModal')?.classList.add('hidden'));
+
+            safeAdd('btnHelp', 'click', () => document.getElementById('helpModal')?.classList.remove('hidden'));
+            safeAdd('btnCloseHelpModal', 'click', () => document.getElementById('helpModal')?.classList.add('hidden'));
+            safeAdd('btnConfirmHelp', 'click', () => document.getElementById('helpModal')?.classList.add('hidden'));
+
+            safeAdd('btnOpenYouTubeModal', 'click', () => document.getElementById('youtubeModal')?.classList.remove('hidden'));
+            safeAdd('btnCloseYoutubeModal', 'click', () => document.getElementById('youtubeModal')?.classList.add('hidden'));
+            safeAdd('btnSubmitYoutubeUrl', 'click', handleYouTubeSubmit);
+
+            // 3. サンプル動画体験
+            safeAdd('btnLoadSampleDemo', 'click', loadSampleDemo);
+            safeAdd('btnQuickDemo', 'click', loadSampleDemo);
+
+            // 4. 動画再生コントロール
+            if (elements.btnPlayPause) elements.btnPlayPause.addEventListener('click', togglePlayPause);
+            if (elements.btnPrevFrame) elements.btnPrevFrame.addEventListener('click', () => stepFrame(-1));
+            if (elements.btnNextFrame) elements.btnNextFrame.addEventListener('click', () => stepFrame(1));
+            
+            if (elements.speedSelect) {
+                elements.speedSelect.addEventListener('change', (e) => {
+                    const speed = parseFloat(e.target.value);
+                    if (state.mode === 'local' || state.mode === 'sample') {
+                        elements.video.playbackRate = speed;
+                    } else if (state.mode === 'youtube' && state.ytPlayer) {
+                        state.ytPlayer.setPlaybackRate(speed);
+                    }
+                });
+            }
+
+            // 5. 距離設定
+            safeAdd('distanceSetting', 'change', (e) => {
+                state.calibration.distanceMeter = parseFloat(e.target.value);
+                if (elements.valDistanceConfig) elements.valDistanceConfig.innerText = `${state.calibration.distanceMeter} m`;
+                calculateMetrics();
+            });
+
+            // 6. アノテーション設定 & キャンバスマウス/タッチイベント
+            if (elements.canvas) {
+                elements.canvas.addEventListener('click', handleCanvasClick);
+                elements.canvas.addEventListener('mousemove', (e) => {
+                    const rect = elements.canvas.getBoundingClientRect();
+                    state.hoverPos = {
+                        x: (e.clientX - rect.left) / rect.width,
+                        y: (e.clientY - rect.top) / rect.height
+                    };
+                    drawCanvasOverlay();
+                });
+                elements.canvas.addEventListener('mouseleave', () => {
+                    state.hoverPos = null;
+                    drawCanvasOverlay();
+                });
+
+                // タッチイベント
+                elements.canvas.addEventListener('touchmove', (e) => {
+                    if (e.touches.length > 0) {
+                        const touch = e.touches[0];
+                        const rect = elements.canvas.getBoundingClientRect();
+                        state.hoverPos = {
+                            x: (touch.clientX - rect.left) / rect.width,
+                            y: (touch.clientY - rect.top) / rect.height
+                        };
+                        drawCanvasOverlay();
+                    }
+                }, { passive: true });
+            }
+
+            safeAdd('btnResetCalibration', 'click', () => {
+                state.calibration.baseLeft = { x: 0.42, y: 0.82 };
+                state.calibration.baseRight = { x: 0.58, y: 0.82 };
+                drawCanvasOverlay();
+            });
+
+            safeAdd('btnConfirmCurrentFrame', 'click', confirmCurrentFramePoint);
+
+            // ローカル動画のタイムアップデート
+            if (elements.video) {
+                elements.video.addEventListener('timeupdate', () => {
+                    if (state.mode === 'local' || state.mode === 'sample') {
+                        state.currentTime = elements.video.currentTime;
+                        updateTimeDisplay();
+                    }
+                });
+            }
+        }
+
+        function handleFileUpload(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            if (state.sampleInterval) clearInterval(state.sampleInterval);
+            
+            const fileUrl = URL.createObjectURL(file);
+            state.mode = 'local';
+
+            elements.video.src = fileUrl;
+            elements.video.classList.remove('hidden');
+            elements.youtubeWrapper.classList.add('hidden');
+            elements.placeholder.classList.add('hidden');
+
+            elements.video.onloadedmetadata = () => {
+                state.videoDuration = elements.video.duration;
+                state.currentTime = 0;
+                switchStep(2);
+                drawCanvasOverlay();
+            };
+        }
+
+        function loadYouTubeAPI() {
+            if (window.YT) return;
+            const tag = document.createElement('script');
+            tag.src = "https://www.youtube.com/iframe_api";
+            const firstScriptTag = document.getElementsByTagName('script')[0];
+            firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+
+            window.onYouTubeIframeAPIReady = () => {
+                state.ytReady = true;
+            };
+        }
+
+        function handleYouTubeSubmit() {
+            const urlInput = document.getElementById('youtubeUrlInput')?.value;
+            if (!urlInput) return;
+
+            let videoId = '';
+            const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
+            const match = urlInput.match(regExp);
+
+            if (match && match[2].length === 11) {
+                videoId = match[2];
+            } else {
+                alert('有効なYouTube URLを入力してください。');
+                return;
+            }
+
+            document.getElementById('youtubeModal')?.classList.add('hidden');
+            if (state.sampleInterval) clearInterval(state.sampleInterval);
+
+            state.mode = 'youtube';
+            elements.placeholder.classList.add('hidden');
+            elements.video.classList.add('hidden');
+            elements.youtubeWrapper.classList.remove('hidden');
+
+            if (state.ytPlayer) {
+                state.ytPlayer.loadVideoById(videoId);
+            } else {
+                state.ytPlayer = new YT.Player('youtubePlayer', {
+                    height: '100%',
+                    width: '100%',
+                    videoId: videoId,
+                    playerVars: { 'playsinline': 1, 'controls': 0, 'rel': 0 },
+                    events: {
+                        'onReady': () => {
+                            switchStep(2);
+                            setInterval(updateYouTubeTime, 100);
+                        }
+                    }
+                });
+            }
+        }
+
+        function updateYouTubeTime() {
+            if (state.mode === 'youtube' && state.ytPlayer && state.ytPlayer.getCurrentTime) {
+                state.currentTime = state.ytPlayer.getCurrentTime();
+                updateTimeDisplay();
+            }
+        }
+
+        function loadSampleDemo() {
+            if (state.sampleInterval) clearInterval(state.sampleInterval);
+
+            state.mode = 'sample';
+            elements.video.classList.add('hidden');
+            elements.youtubeWrapper.classList.add('hidden');
+            elements.placeholder.classList.add('hidden');
+
+            // サンプル投球デモデータの設定
+            state.currentTime = 0;
+            state.points.release = { x: 0.50, y: 0.38, time: 0.200 };
+            state.points.catch = { x: 0.50, y: 0.72, time: 0.680 };
+            state.calibration.baseLeft = { x: 0.40, y: 0.82 };
+            state.calibration.baseRight = { x: 0.60, y: 0.82 };
+
+            if (elements.labelReleaseTime) elements.labelReleaseTime.innerText = `0.200 s`;
+            if (elements.labelCatchTime) elements.labelCatchTime.innerText = `0.680 s`;
+
+            switchStep(3);
+            calculateMetrics();
+            drawCanvasOverlay();
+
+            // 簡易アニメーションタイマー
+            state.isPlaying = true;
+            state.sampleInterval = setInterval(() => {
+                state.currentTime += 0.033;
+                if (state.currentTime > 1.2) state.currentTime = 0;
+                updateTimeDisplay();
+                drawCanvasOverlay();
+            }, 33);
+        }
+
+        function togglePlayPause() {
+            if (state.mode === 'local' || state.mode === 'sample') {
+                if (elements.video.paused) {
+                    elements.video.play();
+                    state.isPlaying = true;
+                    if (elements.btnPlayPause) elements.btnPlayPause.innerHTML = '<i class="fa-solid fa-pause"></i>';
+                } else {
+                    elements.video.pause();
+                    state.isPlaying = false;
+                    if (elements.btnPlayPause) elements.btnPlayPause.innerHTML = '<i class="fa-solid fa-play"></i>';
+                }
+            } else if (state.mode === 'youtube' && state.ytPlayer) {
+                const playerState = state.ytPlayer.getPlayerState();
+                if (playerState === 1) { // Playing
+                    state.ytPlayer.pauseVideo();
+                    if (elements.btnPlayPause) elements.btnPlayPause.innerHTML = '<i class="fa-solid fa-play"></i>';
+                } else {
+                    state.ytPlayer.playVideo();
+                    if (elements.btnPlayPause) elements.btnPlayPause.innerHTML = '<i class="fa-solid fa-pause"></i>';
+                }
+            }
+        }
+
+        function stepFrame(deltaFrames) {
+            const dt = deltaFrames * (1 / state.frameRate);
+            if (state.mode === 'local' || state.mode === 'sample') {
+                elements.video.pause();
+                elements.video.currentTime = Math.max(0, elements.video.currentTime + dt);
+                state.currentTime = elements.video.currentTime;
+                updateTimeDisplay();
+            } else if (state.mode === 'youtube' && state.ytPlayer) {
+                state.ytPlayer.pauseVideo();
+                const newTime = Math.max(0, state.ytPlayer.getCurrentTime() + dt);
+                state.ytPlayer.seekTo(newTime, true);
+                state.currentTime = newTime;
+                updateTimeDisplay();
+            }
+            drawCanvasOverlay();
+        }
+
+        function updateTimeDisplay() {
+            if (elements.timeDisplay) {
+                elements.timeDisplay.innerText = state.currentTime.toFixed(3);
+            }
+        }
+
+        function setActivePointMode(mode) {
+            state.activePointMode = mode;
+            const releaseBtn = document.getElementById('modeReleaseBtn');
+            const catchBtn = document.getElementById('modeCatchBtn');
+            const guideBadge = document.getElementById('step3GuideBadge');
+            const confirmLabel = document.getElementById('btnConfirmLabel');
+
+            if (mode === 'release') {
+                if (releaseBtn) releaseBtn.className = "p-2.5 rounded-xl border-2 transition flex items-center justify-between bg-amber-50 border-amber-500 text-amber-900 shadow-sm";
+                if (catchBtn) catchBtn.className = "p-2.5 rounded-xl border-2 transition flex items-center justify-between bg-slate-50 border-slate-200 text-slate-600";
+                if (guideBadge) {
+                    guideBadge.innerText = "① リリリース位置を設定中";
+                    guideBadge.className = "text-xs px-2.5 py-1 bg-amber-100 text-amber-800 font-bold rounded-full";
+                }
+                if (confirmLabel) confirmLabel.innerText = "リリース位置を現在のコマで決定";
+            } else {
+                if (releaseBtn) releaseBtn.className = "p-2.5 rounded-xl border-2 transition flex items-center justify-between bg-slate-50 border-slate-200 text-slate-600";
+                if (catchBtn) catchBtn.className = "p-2.5 rounded-xl border-2 transition flex items-center justify-between bg-emerald-50 border-emerald-500 text-emerald-900 shadow-sm";
+                if (guideBadge) {
+                    guideBadge.innerText = "② 捕球位置を設定中";
+                    guideBadge.className = "text-xs px-2.5 py-1 bg-emerald-100 text-emerald-800 font-bold rounded-full";
+                }
+                if (confirmLabel) confirmLabel.innerText = "捕球位置を現在のコマで決定";
+            }
+            drawCanvasOverlay();
+        }
+
+        function confirmCurrentFramePoint() {
+            const defaultPos = state.hoverPos || { x: 0.5, y: 0.5 };
+            
+            if (state.activePointMode === 'release') {
+                const currentPos = state.points.release || defaultPos;
+                state.points.release = { x: currentPos.x, y: currentPos.y, time: state.currentTime };
+                if (elements.labelReleaseTime) elements.labelReleaseTime.innerText = `${state.currentTime.toFixed(3)} s`;
+                setActivePointMode('catch');
+            } else {
+                const currentPos = state.points.catch || defaultPos;
+                state.points.catch = { x: currentPos.x, y: currentPos.y, time: state.currentTime };
+                if (elements.labelCatchTime) elements.labelCatchTime.innerText = `${state.currentTime.toFixed(3)} s`;
+                switchStep(4);
+            }
+            calculateMetrics();
+            drawCanvasOverlay();
+        }
+
+        function nudgeActivePoint(dxPx, dyPx) {
+            const pt = state.points[state.activePointMode] || { x: 0.5, y: 0.5, time: state.currentTime };
+            const w = elements.canvas.width;
+            const h = elements.canvas.height;
+
+            pt.x = Math.max(0, Math.min(1, pt.x + (dxPx / w)));
+            pt.y = Math.max(0, Math.min(1, pt.y + (dyPx / h)));
+            state.points[state.activePointMode] = pt;
+
+            calculateMetrics();
+            drawCanvasOverlay();
+        }
+
+        function handleCanvasClick(e) {
+            const rect = elements.canvas.getBoundingClientRect();
+            const clickX = (e.clientX - rect.left) / rect.width;
+            const clickY = (e.clientY - rect.top) / rect.height;
+
+            if (state.currentStep === 2) {
+                const distLeft = Math.hypot(clickX - state.calibration.baseLeft.x, clickY - state.calibration.baseLeft.y);
+                const distRight = Math.hypot(clickX - state.calibration.baseRight.x, clickY - state.calibration.baseRight.y);
+
+                if (distLeft < distRight) {
+                    state.calibration.baseLeft = { x: clickX, y: clickY };
+                } else {
+                    state.calibration.baseRight = { x: clickX, y: clickY };
+                }
+            } else if (state.currentStep === 3) {
+                if (state.activePointMode === 'release') {
+                    state.points.release = { x: clickX, y: clickY, time: state.currentTime };
+                    if (elements.labelReleaseTime) elements.labelReleaseTime.innerText = `${state.currentTime.toFixed(3)} s`;
+                    setActivePointMode('catch');
+                } else {
+                    state.points.catch = { x: clickX, y: clickY, time: state.currentTime };
+                    if (elements.labelCatchTime) elements.labelCatchTime.innerText = `${state.currentTime.toFixed(3)} s`;
+                    if (state.points.release) switchStep(4);
+                }
+                calculateMetrics();
+            }
+
+            drawCanvasOverlay();
+        }
+
+        function drawCanvasOverlay() {
+            if (!elements.canvas || !elements.ctx) return;
+            const w = elements.canvas.width;
+            const h = elements.canvas.height;
+            elements.ctx.clearRect(0, 0, w, h);
+
+            // 1. ホームベース校正線
+            const bL = { x: state.calibration.baseLeft.x * w, y: state.calibration.baseLeft.y * h };
+            const bR = { x: state.calibration.baseRight.x * w, y: state.calibration.baseRight.y * h };
+
+            elements.ctx.beginPath();
+            elements.ctx.strokeStyle = '#3b82f6';
+            elements.ctx.lineWidth = 3;
+            elements.ctx.moveTo(bL.x, bL.y);
+            elements.ctx.lineTo(bR.x, bR.y);
+            elements.ctx.stroke();
+
+            drawAnchor(bL.x, bL.y, '#1d4ed8', 'ホーム左');
+            drawAnchor(bR.x, bR.y, '#1d4ed8', 'ホーム右');
+
+            // 2. リリリース点 & 捕球点
+            if (state.points.release) {
+                const rx = state.points.release.x * w;
+                const ry = state.points.release.y * h;
+                const isCurrent = state.activePointMode === 'release' && state.currentStep === 3;
+                drawAnchor(rx, ry, '#f59e0b', '①リリース', isCurrent);
+            }
+
+            if (state.points.catch) {
+                const cx = state.points.catch.x * w;
+                const cy = state.points.catch.y * h;
+                const isCurrent = state.activePointMode === 'catch' && state.currentStep === 3;
+                drawAnchor(cx, cy, '#10b981', '②捕球', isCurrent);
+            }
+
+            // 3. 軌道および重力自然落下点描画
+            if (state.points.release && state.points.catch) {
+                const rx = state.points.release.x * w;
+                const ry = state.points.release.y * h;
+                const cx = state.points.catch.x * w;
+                const cy = state.points.catch.y * h;
+
+                // 直線軌道
+                elements.ctx.beginPath();
+                elements.ctx.strokeStyle = '#38bdf8';
+                elements.ctx.lineWidth = 3;
+                elements.ctx.moveTo(rx, ry);
+                elements.ctx.lineTo(cx, cy);
+                elements.ctx.stroke();
+
+                // 重力自然落下予想位置
+                const dt = Math.abs(state.points.catch.time - state.points.release.time);
+                if (dt > 0.05) {
+                    const g = 9.80665;
+                    const naturalDropMeter = 0.5 * g * Math.pow(dt, 2);
+                    
+                    const basePixelWidth = Math.hypot(bR.x - bL.x, bR.y - bL.y);
+                    const meterToPixel = (basePixelWidth || 100) / 0.432;
+                    const naturalDropPx = naturalDropMeter * meterToPixel;
+
+                    const gravityY = ry + naturalDropPx;
+
+                    // 重力落下軌道 (点線)
+                    elements.ctx.beginPath();
+                    elements.ctx.strokeStyle = '#94a3b8';
+                    elements.ctx.lineWidth = 2;
+                    elements.ctx.setLineDash([4, 4]);
+                    elements.ctx.moveTo(rx, ry);
+                    elements.ctx.quadraticCurveTo((rx + cx) / 2, (ry + gravityY) / 2, cx, gravityY);
+                    elements.ctx.stroke();
+                    elements.ctx.setLineDash([]);
+
+                    // 重力落下位置マーク
+                    elements.ctx.fillStyle = '#64748b';
+                    elements.ctx.beginPath();
+                    elements.ctx.arc(cx, gravityY, 5, 0, Math.PI * 2);
+                    elements.ctx.fill();
+
+                    // 伸び（差分線）
+                    if (gravityY > cy) {
+                        elements.ctx.beginPath();
+                        elements.ctx.strokeStyle = '#f43f5e';
+                        elements.ctx.lineWidth = 3;
+                        elements.ctx.moveTo(cx + 12, cy);
+                        elements.ctx.lineTo(cx + 12, gravityY);
+                        elements.ctx.stroke();
+
+                        elements.ctx.fillStyle = '#f43f5e';
+                        elements.ctx.font = 'bold 11px Inter, sans-serif';
+                        elements.ctx.shadowColor = 'rgba(0,0,0,0.8)';
+                        elements.ctx.shadowBlur = 4;
+                        elements.ctx.fillText('← 伸び(抑えた落差)', cx + 18, (cy + gravityY) / 2 + 4);
+                        elements.ctx.shadowBlur = 0;
+                    }
+                }
+            }
+
+            // 4. 拡大鏡ルーペ
+            if (state.currentStep === 3 && state.hoverPos && (state.mode === 'local' || state.mode === 'sample')) {
+                drawMagnifierLens(w, h);
+            }
+        }
+
+        function drawMagnifierLens(w, h) {
+            const lensRadius = 55;
+            const lensX = w - lensRadius - 15;
+            const lensY = lensRadius + 15;
+            const zoom = 2.5;
+
+            elements.ctx.save();
+            
+            elements.ctx.shadowColor = 'rgba(0,0,0,0.5)';
+            elements.ctx.shadowBlur = 10;
+            elements.ctx.fillStyle = '#0f172a';
+            elements.ctx.beginPath();
+            elements.ctx.arc(lensX, lensY, lensRadius + 3, 0, Math.PI * 2);
+            elements.ctx.fill();
+            elements.ctx.shadowBlur = 0;
+
+            elements.ctx.beginPath();
+            elements.ctx.arc(lensX, lensY, lensRadius, 0, Math.PI * 2);
+            elements.ctx.clip();
+
+            try {
+                if (elements.video && elements.video.readyState >= 2) {
+                    elements.ctx.drawImage(
+                        elements.video,
+                        (state.hoverPos.x * elements.video.videoWidth) - (lensRadius / zoom),
+                        (state.hoverPos.y * elements.video.videoHeight) - (lensRadius / zoom),
+                        (lensRadius * 2) / zoom,
+                        (lensRadius * 2) / zoom,
+                        lensX - lensRadius,
+                        lensY - lensRadius,
+                        lensRadius * 2,
+                        lensRadius * 2
+                    );
+                }
+            } catch (err) {}
+
+            const activeColor = state.activePointMode === 'release' ? '#f59e0b' : '#10b981';
+            elements.ctx.strokeStyle = activeColor;
+            elements.ctx.lineWidth = 1.5;
+
+            elements.ctx.beginPath();
+            elements.ctx.moveTo(lensX - 15, lensY);
+            elements.ctx.lineTo(lensX + 15, lensY);
+            elements.ctx.moveTo(lensX, lensY - 15);
+            elements.ctx.lineTo(lensX, lensY + 15);
+            elements.ctx.stroke();
+
+            elements.ctx.strokeStyle = '#ffffff';
+            elements.ctx.beginPath();
+            elements.ctx.arc(lensX, lensY, 4, 0, Math.PI * 2);
+            elements.ctx.stroke();
+
+            elements.ctx.restore();
+
+            elements.ctx.fillStyle = '#ffffff';
+            elements.ctx.font = 'bold 9px Inter, sans-serif';
+            elements.ctx.shadowColor = 'rgba(0,0,0,0.8)';
+            elements.ctx.shadowBlur = 3;
+            elements.ctx.fillText(`2.5x 拡大ズーム (${state.activePointMode === 'release' ? '①' : '②'})`, lensX - 40, lensY + lensRadius - 8);
+            elements.ctx.shadowBlur = 0;
+        }
+
+        function drawAnchor(x, y, color, label, isCurrent = false) {
+            elements.ctx.fillStyle = color;
+            elements.ctx.beginPath();
+            elements.ctx.arc(x, y, isCurrent ? 8 : 6, 0, Math.PI * 2);
+            elements.ctx.fill();
+
+            elements.ctx.strokeStyle = isCurrent ? '#fef08a' : '#ffffff';
+            elements.ctx.lineWidth = isCurrent ? 3 : 2;
+            elements.ctx.stroke();
+
+            if (isCurrent) {
+                elements.ctx.strokeStyle = color;
+                elements.ctx.lineWidth = 1.5;
+                elements.ctx.beginPath();
+                elements.ctx.arc(x, y, 12, 0, Math.PI * 2);
+                elements.ctx.stroke();
+            }
+
+            elements.ctx.fillStyle = '#ffffff';
+            elements.ctx.font = 'bold 10px Inter, sans-serif';
+            elements.ctx.shadowColor = 'rgba(0,0,0,0.8)';
+            elements.ctx.shadowBlur = 4;
+            elements.ctx.fillText(label, x + 10, y + 3);
+            elements.ctx.shadowBlur = 0;
+        }
+
+        function calculateMetrics() {
+            if (!state.points.release || !state.points.catch) return;
+
+            const dt = Math.abs(state.points.catch.time - state.points.release.time);
+            if (dt <= 0.05) return;
+
+            const distance = state.calibration.distanceMeter; // m
+
+            // 1. 平均球速 (km/h)
+            const avgSpeed = (distance / dt) * 3.6;
+
+            // 2. 初速・終速の推定
+            const releaseSpeed = avgSpeed * 1.07;
+            const catchSpeed = avgSpeed * 0.93;
+
+            // 3. 自然重力落下量 (cm)
+            const g = 9.80665;
+            const naturalDropMeter = 0.5 * g * Math.pow(dt, 2);
+            const naturalDropCm = naturalDropMeter * 100;
+
+            // 4. 画面上観察落差
+            const canvasH = elements.canvas.height;
+            const pixelDrop = (state.points.catch.y - state.points.release.y) * canvasH;
+            
+            const basePixelWidth = Math.hypot(
+                (state.calibration.baseRight.x - state.calibration.baseLeft.x) * elements.canvas.width,
+                (state.calibration.baseRight.y - state.calibration.baseLeft.y) * elements.canvas.height
+            );
+            const pixelToMeter = 0.432 / (basePixelWidth || 100);
+            const actualDropCm = Math.max(0, pixelDrop * pixelToMeter * 100);
+
+            // 5. 伸び（ホップ量）
+            const hopLiftCm = naturalDropCm - actualDropCm;
+
+            // UI反映
+            if (elements.valAvgSpeed) elements.valAvgSpeed.innerText = Math.round(avgSpeed);
+            if (elements.valReleaseSpeed) elements.valReleaseSpeed.innerText = `${Math.round(releaseSpeed)} km/h`;
+            if (elements.valCatchSpeed) elements.valCatchSpeed.innerText = `${Math.round(catchSpeed)} km/h`;
+            if (elements.valFlightTime) elements.valFlightTime.innerText = `${dt.toFixed(3)} 秒`;
+
+            if (elements.valNaturalDrop) elements.valNaturalDrop.innerText = `${naturalDropCm.toFixed(1)} cm`;
+            if (elements.valActualDrop) elements.valActualDrop.innerText = `${actualDropCm.toFixed(1)} cm`;
+            
+            if (elements.valNaturalDropInline) elements.valNaturalDropInline.innerText = `${naturalDropCm.toFixed(0)}cm`;
+            if (elements.valActualDropInline) elements.valActualDropInline.innerText = `${actualDropCm.toFixed(0)}cm`;
+
+            const hopSign = hopLiftCm >= 0 ? '+' : '';
+            if (elements.valHopLift) elements.valHopLift.innerText = `${hopSign}${hopLiftCm.toFixed(1)} cm`;
+            if (elements.valHopLiftInline) elements.valHopLiftInline.innerText = `${hopSign}${hopLiftCm.toFixed(0)}cm`;
+
+            // スコア判定
+            let rating = '標準';
+            let badgeClass = 'bg-slate-100 text-slate-700';
+            let comment = '';
+
+            if (hopLiftCm > 25) {
+                rating = 'S (驚異的な伸び)';
+                badgeClass = 'bg-purple-600 text-white';
+                comment = '素晴らしいスピン量です！重力に抗う強い揚力が発生しており、バッターの手元で浮き上がる感覚を与える最高レベルの直球です。';
+            } else if (hopLiftCm > 15) {
+                rating = 'A (強い伸び)';
+                badgeClass = 'bg-blue-600 text-white';
+                comment = '非常に伸びのあるストレートです。回転軸が安定しており、手元での沈みが少ない素晴らしい質のボールです。';
+            } else if (hopLiftCm > 5) {
+                rating = 'B (良いノビ)';
+                badgeClass = 'bg-emerald-600 text-white';
+                comment = '平均より優れたノビがあります。高めのコースで空振りが取りやすい球質です。';
+            } else {
+                rating = 'C (標準的)';
+                badgeClass = 'bg-slate-600 text-white';
+                comment = '標準的な軌道です。伸びをさらに出すには、リリース時の指先の強いバックスピンを意識しましょう。';
+            }
+
+            if (elements.valNobiScore) elements.valNobiScore.innerText = `評価: ${rating}`;
+            if (elements.pitchTypeBadge) {
+                elements.pitchTypeBadge.innerText = rating;
+                elements.pitchTypeBadge.className = `text-xs font-bold px-2.5 py-1 rounded-full ${badgeClass}`;
+            }
+            if (elements.nobiComment) elements.nobiComment.innerText = comment;
+        }
+    </script>
+</body>
+</html>
